@@ -35,7 +35,9 @@ python3 -m uvicorn main:app --port 8000
 | POST   | `/api/categories/{id}/expenses` | Добавить трату                                | 201; 400; 404; 409 при превышении лимита |
 | GET    | `/api/categories/{id}/expenses` | Список трат категории                         | 200; 404                                 |
 | GET    | `/api/expenses/stats`           | Сумма трат по месяцам                         | 200                                      |
-
+| POST   | `/auth/register` | Регистрация                  | 201; 409 если логин занят |
+| POST   | `/auth/login`    | Вход, выдаёт JWT `access_token`  | 200; 401; 429             |
+| GET    | `/auth/me`       | Текущий пользователь (Basic или Bearer) | 200; 401                  |
 Ошибки валидации: `400 {"error": "текст", "field": "имя поля"}`.
 
 ## ER-диаграмма
@@ -68,3 +70,12 @@ EXPLAIN QUERY PLAN SELECT * FROM expenses WHERE category_id = 1 AND substr(date,
 QUERY PLAN
 `--SEARCH expenses USING INDEX idx_expenses_category_date (category_id=?)
 ```
+## Доступ
+
+Читать (`GET`) может кто угодно. Создавать, менять и удалять можно только после входа: Basic Auth или `Authorization: Bearer <токен>` из `/auth/login`. Менять можно только свои записи (чужие: 403), админ может любые. Пароли хранятся хэшем bcrypt. Админ создаётся из `.env` (`ADMIN_USERNAME`, `ADMIN_PASSWORD`). После 5 неудачных входов за минуту: 429.
+
+Настройки: `cp .env.example .env`.
+
+## Веб-страница
+
+Открывается на `http://localhost:8000/`. Страницу отдаёт сам бэкенд (папка `static`), поэтому страница и API на одном origin, и CORS не нужен. Текст из базы выводится через `textContent`, поэтому `<img src=x onerror=alert(1)>` показывается как текст. Ответы API идут с `X-Content-Type-Options: nosniff`, у страницы `Content-Security-Policy` без `unsafe-inline`.

@@ -1,0 +1,4 @@
+body { font-family: sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+input, button { margin: 0.2rem; padding: 0.4rem; }
+li { margin: 0.4rem 0; }
+.error { color: #b00020; min-height: 1.2em; }

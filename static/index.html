@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Учёт расходов</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <h1>Учёт расходов</h1>
+  <p id="error" class="error"></p>
+
+  <section>
+    <form id="login-form" novalidate>
+      <input id="login-username" placeholder="Логин">
+      <input id="login-password" type="password" placeholder="Пароль">
+      <button type="submit">Войти</button>
+      <button type="button" id="register-btn">Зарегистрироваться</button>
+    </form>
+    <div id="user-box" hidden>
+      Вы вошли как <strong id="username-label"></strong>
+      <button type="button" id="logout-btn">Выйти</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Категории</h2>
+    <form id="category-form" novalidate hidden>
+      <input id="cat-name" placeholder="Название">
+      <input id="cat-limit" type="number" placeholder="Месячный лимит">
+      <input id="cat-note" placeholder="Заметка">
+      <button type="submit" id="cat-submit">Добавить</button>
+      <button type="button" id="cat-cancel" hidden>Отмена</button>
+    </form>
+    <ul id="categories"></ul>
+  </section>
+
+  <section id="detail" hidden>
+    <h2 id="detail-title"></h2>
+    <ul id="expenses"></ul>
+    <form id="expense-form" novalidate hidden>
+      <input id="exp-amount" type="number" step="0.01" placeholder="Сумма">
+      <input id="exp-date" type="date">
+      <input id="exp-comment" placeholder="Комментарий">
+      <button type="submit">Добавить трату</button>
+    </form>
+  </section>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
