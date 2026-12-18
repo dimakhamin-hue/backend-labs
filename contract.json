@@ -27,5 +27,17 @@
     "violate": { "method": "POST", "path": "/api/categories/{id}/expenses", "body": { "amount": 10000, "date": "2026-10-02" } },
     "expect_status": 409
   },
-  "stats_path": "/api/expenses/stats"
+  "stats_path": "/api/expenses/stats",
+  "auth": {
+    "scheme": "basic",
+    "register_path": "/auth/register",
+    "login_path": "/auth/login",
+    "me_path": "/auth/me",
+    "login_field": "username",
+    "password_field": "password",
+    "token_field": "access_token",
+    "owner_field": "owner_id",
+    "admin": { "username": "admin", "password": "admin-test-pass" }
+  },
+  "frontend_url": "http://localhost:8000"
 }

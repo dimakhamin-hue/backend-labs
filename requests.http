@@ -50,3 +50,161 @@ DELETE {{host}}/api/categories/1
 
 ### после удаления (404)
 GET {{host}}/api/categories/1
+
+### создать категорию Такси с лимитом 400
+# @name taxi
+POST {{host}}/api/categories
+Content-Type: application/json
+
+{"name": "Такси", "monthly_limit": 400}
+
+### трата в пределах лимита (201)
+POST {{host}}/api/categories/{{taxi.response.body.id}}/expenses
+Content-Type: application/json
+
+{"amount": 300, "date": "2026-11-06", "comment": "поездка домой"}
+
+### список трат категории
+GET {{host}}/api/categories/{{taxi.response.body.id}}/expenses
+
+### ★★ превышение лимита за месяц (409)
+POST {{host}}/api/categories/{{taxi.response.body.id}}/expenses
+Content-Type: application/json
+
+{"amount": 200, "date": "2026-11-07", "comment": "ещё одна поездка"}
+
+### другой месяц считается отдельно (201)
+POST {{host}}/api/categories/{{taxi.response.body.id}}/expenses
+Content-Type: application/json
+
+{"amount": 200, "date": "2026-12-01", "comment": "декабрь"}
+
+### трата у несуществующей категории (404)
+POST {{host}}/api/categories/999999/expenses
+Content-Type: application/json
+
+{"amount": 100, "date": "2026-11-06"}
+
+### неверная сумма (400, field: amount)
+POST {{host}}/api/categories/{{taxi.response.body.id}}/expenses
+Content-Type: application/json
+
+{"amount": -5, "date": "2026-11-06"}
+
+### неверная дата (400, field: date)
+POST {{host}}/api/categories/{{taxi.response.body.id}}/expenses
+Content-Type: application/json
+
+{"amount": 100, "date": "вчера"}
+
+### ★★ статистика: сумма трат по месяцам
+GET {{host}}/api/expenses/stats
+
+### ★ поиск по названию (?q=)
+GET {{host}}/api/categories?q=акс
+
+### ★ сортировка по лимиту: по убыванию
+GET {{host}}/api/categories?sort=-monthly_limit
+
+### ★ сортировка по названию: по возрастанию
+GET {{host}}/api/categories?sort=name
+
+### сортировка по недопустимому полю (400, field: sort)
+GET {{host}}/api/categories?sort=password
+
+### SQL-инъекция сохраняется как текст (201)
+POST {{host}}/api/categories
+Content-Type: application/json
+
+{"name": "'); DROP TABLE categories;--", "monthly_limit": 100}
+
+### таблица цела, инъекция в списке как обычный текст
+GET {{host}}/api/categories
+
+### инъекция в фильтре ничего лишнего не вернёт
+GET {{host}}/api/categories?name=' OR 1=1 --
+
+### удалить категорию, траты удалятся каскадом (204)
+DELETE {{host}}/api/categories/{{taxi.response.body.id}}
+
+### траты удалённой категории (404)
+GET {{host}}/api/categories/{{taxi.response.body.id}}/expenses
+
+### ============ ЛАБА 3 ============
+
+### регистрация (201)
+POST {{host}}/auth/register
+Content-Type: application/json
+
+{"username": "alice", "password": "secret123"}
+
+### повтор того же логина (409)
+POST {{host}}/auth/register
+Content-Type: application/json
+
+{"username": "alice", "password": "secret123"}
+
+### регистрация второго пользователя
+POST {{host}}/auth/register
+Content-Type: application/json
+
+{"username": "bob", "password": "secret456"}
+
+### создать без входа (401)
+POST {{host}}/api/categories
+Content-Type: application/json
+
+{"name": "Еда", "monthly_limit": 1000}
+
+### неверный пароль (401, нажми 6 раз подряд: на 6-й будет 429)
+GET {{host}}/auth/me
+Authorization: Basic alice:wrong-pass
+
+### кто я, Basic (без пароля и хэша)
+GET {{host}}/auth/me
+Authorization: Basic alice:secret123
+
+### создать с Basic (201, owner_id ставит сервер, а не тело)
+# @name mine
+POST {{host}}/api/categories
+Authorization: Basic alice:secret123
+Content-Type: application/json
+
+{"name": "Еда", "monthly_limit": 1000, "owner_id": 999}
+
+### чужую запись изменить нельзя (403)
+PATCH {{host}}/api/categories/{{mine.response.body.id}}
+Authorization: Basic bob:secret456
+Content-Type: application/json
+
+{"monthly_limit": 1}
+
+### чужую запись удалить нельзя (403)
+DELETE {{host}}/api/categories/{{mine.response.body.id}}
+Authorization: Basic bob:secret456
+
+### ★★ админ может изменить любую (200)
+PATCH {{host}}/api/categories/{{mine.response.body.id}}
+Authorization: Basic admin:admin-test-pass
+Content-Type: application/json
+
+{"monthly_limit": 2000}
+
+### ★ вход по JWT
+# @name login
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{"username": "alice", "password": "secret123"}
+
+### ★ кто я, Bearer
+GET {{host}}/auth/me
+Authorization: Bearer {{login.response.body.access_token}}
+
+### ★ подделанный токен (401)
+GET {{host}}/auth/me
+Authorization: Bearer abc.def.ghi
+
+### удалить свою (204)
+DELETE {{host}}/api/categories/{{mine.response.body.id}}
+Authorization: Bearer {{login.response.body.access_token}}ы

@@ -1,16 +1,26 @@
+import base64
 import datetime
 import os
 import sqlite3
+import time
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Query
+import bcrypt
+import jwt
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+load_dotenv()
+
 app = FastAPI(title="Учёт расходов")
 
+
 DB_PATH = os.getenv("DB_PATH", "budget.db")
+JWT_SECRET = os.environ["JWT_SECRET"]
+JWT_MINUTES = int(os.getenv("JWT_MINUTES", "60"))
 
 
 def connect():
@@ -35,10 +45,85 @@ def execute(sql, params=()):
     return cur.lastrowid
 
 
-# схема создаётся из файла schema.sql при старте
 con = connect()
 con.executescript(open("schema.sql", encoding="utf-8").read())
 con.close()
+
+
+# ---------- Пароли и пользователи ----------
+
+def hash_password(password):
+    return bcrypt.hashpw(password.encode()[:72], bcrypt.gensalt()).decode()
+
+
+def check_password(password, password_hash):
+    return bcrypt.checkpw(password.encode()[:72], password_hash.encode())
+
+
+def find_user(username):
+    rows = query("SELECT * FROM users WHERE username = ?", (username,))
+    return rows[0] if rows else None
+
+
+admin_name = os.getenv("ADMIN_USERNAME")
+admin_password = os.getenv("ADMIN_PASSWORD")
+if admin_name and admin_password and not find_user(admin_name):
+    execute(
+        "INSERT INTO users (username, password_hash, role) VALUES (?, ?, 'admin')",
+        (admin_name, hash_password(admin_password)),
+    )
+
+attempts = {}
+
+
+def authenticate(username, password):
+    now = time.time()
+    recent = [t for t in attempts.get(username, []) if now - t < 60]
+    attempts[username] = recent
+    if len(recent) >= 5:
+        raise HTTPException(status_code=429, detail="Слишком много попыток входа, подождите минуту")
+    user = find_user(username)
+    if user is None or not check_password(password, user["password_hash"]):
+        recent.append(now)
+        raise HTTPException(status_code=401, detail="Неверный логин или пароль")
+    return user
+
+
+def current_user(request: Request):
+    header = request.headers.get("Authorization", "")
+    if header.startswith("Basic "):
+        try:
+            username, password = base64.b64decode(header[6:]).decode().split(":", 1)
+        except Exception:
+            raise HTTPException(status_code=401, detail="Неверный логин или пароль")
+        return authenticate(username, password)
+    if header.startswith("Bearer "):
+        try:
+            data = jwt.decode(header[7:], JWT_SECRET, algorithms=["HS256"])
+            rows = query("SELECT * FROM users WHERE id = ?", (int(data["sub"]),))
+        except (jwt.PyJWTError, KeyError, ValueError):
+            raise HTTPException(status_code=401, detail="Недействительный токен")
+        if not rows:
+            raise HTTPException(status_code=401, detail="Недействительный токен")
+        return rows[0]
+    raise HTTPException(status_code=401, detail="Нужна авторизация")
+
+
+def check_owner(category, user):
+    if category["owner_id"] != user["id"] and user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Это чужая запись")
+
+
+# ---------- Модели ----------
+
+class UserIn(BaseModel):
+    username: str = Field(min_length=3)
+    password: str = Field(min_length=6)
+
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
 
 
 class CategoryIn(BaseModel):
@@ -84,13 +169,42 @@ def health():
     return {"status": "ok"}
 
 
+# ---------- Авторизация ----------
+
+@app.post("/auth/register", status_code=201)
+def register(data: UserIn):
+    if find_user(data.username):
+        raise HTTPException(status_code=409, detail="Логин уже занят")
+    try:
+        new_id = execute(
+            "INSERT INTO users (username, password_hash) VALUES (?, ?)",
+            (data.username, hash_password(data.password)),
+        )
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail="Логин уже занят")
+    return {"id": new_id, "username": data.username, "role": "user"}
+
+
+@app.post("/auth/login")
+def login(data: LoginIn):
+    user = authenticate(data.username, data.password)
+    expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=JWT_MINUTES)
+    token = jwt.encode({"sub": str(user["id"]), "exp": expires}, JWT_SECRET, algorithm="HS256")
+    return {"access_token": token, "token_type": "bearer"}
+
+
+@app.get("/auth/me")
+def me(user: dict = Depends(current_user)):
+    return {"id": user["id"], "username": user["username"], "role": user["role"]}
+
+
 # ---------- Категории ----------
 
 @app.post("/api/categories", status_code=201)
-def create_category(data: CategoryIn):
+def create_category(data: CategoryIn, user: dict = Depends(current_user)):
     new_id = execute(
-        "INSERT INTO categories (name, monthly_limit, note) VALUES (?, ?, ?)",
-        (data.name, data.monthly_limit, data.note),
+        "INSERT INTO categories (name, monthly_limit, note, owner_id) VALUES (?, ?, ?, ?)",
+        (data.name, data.monthly_limit, data.note, user["id"]),
     )
     return find_category(new_id)
 
@@ -130,8 +244,8 @@ def get_category(id: int):
 
 
 @app.patch("/api/categories/{id}")
-def update_category(id: int, data: CategoryPatch):
-    find_category(id)
+def update_category(id: int, data: CategoryPatch, user: dict = Depends(current_user)):
+    check_owner(find_category(id), user)
     fields = data.model_dump(exclude_unset=True, exclude_none=True)
     if fields:
         sets = ", ".join(f"{k} = ?" for k in fields)
@@ -140,23 +254,24 @@ def update_category(id: int, data: CategoryPatch):
 
 
 @app.delete("/api/categories/{id}", status_code=204)
-def delete_category(id: int):
-    find_category(id)
-    execute("DELETE FROM categories WHERE id = ?", (id,))   # траты удаляются каскадом
+def delete_category(id: int, user: dict = Depends(current_user)):
+    check_owner(find_category(id), user)
+    execute("DELETE FROM categories WHERE id = ?", (id,))
     return Response(status_code=204)
 
 
 # ---------- Траты ----------
 
 @app.post("/api/categories/{id}/expenses", status_code=201)
-def create_expense(id: int, data: ExpenseIn):
+def create_expense(id: int, data: ExpenseIn, user: dict = Depends(current_user)):
     category = find_category(id)
+    check_owner(category, user)
     date = str(data.date)
-    month = date[:7]   # "2026-10"
+    month = date[:7]
 
     con = connect()
     try:
-        con.execute("BEGIN IMMEDIATE")   # транзакция: проверка лимита и вставка вместе
+        con.execute("BEGIN IMMEDIATE")
         spent = con.execute(
             "SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE category_id = ? AND substr(date, 1, 7) = ?",
             (id, month),
@@ -180,8 +295,6 @@ def list_expenses(id: int):
     find_category(id)
     return query("SELECT * FROM expenses WHERE category_id = ? ORDER BY date", (id,))
 
-
-# ---------- Статистика ----------
 
 @app.get("/api/expenses/stats")
 def stats():
