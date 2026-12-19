@@ -6,7 +6,8 @@ import time
 from typing import Optional
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-
+import json
+import urllib.request
 import bcrypt
 import jwt
 from dotenv import load_dotenv
@@ -23,9 +24,14 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 
 
 @app.middleware("http")
-async def security_headers(request: Request, call_next):
+async def log_and_headers(request: Request, call_next):
+    start = time.perf_counter()
     response = await call_next(request)
+    ms = (time.perf_counter() - start) * 1000
+    path = request.url.path + ("?" + request.url.query if request.url.query else "")
+    print(f"{request.method} {path} {response.status_code} {ms:.1f}ms", flush=True)
     response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
     return response
 
 
@@ -40,6 +46,22 @@ def index():
 DB_PATH = os.getenv("DB_PATH", "budget.db")
 JWT_SECRET = os.environ["JWT_SECRET"]
 JWT_MINUTES = int(os.getenv("JWT_MINUTES", "60"))
+
+REPORTS_URL = os.getenv("REPORTS_URL")   # адрес второго сервиса 
+
+def notify_reports(event):
+    if not REPORTS_URL:
+        return
+    request = urllib.request.Request(
+        REPORTS_URL + "/events",
+        data=json.dumps(event).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        urllib.request.urlopen(request, timeout=2).read()
+    except Exception:
+        raise HTTPException(status_code=503, detail="Сервис отчётов недоступен")
 
 
 def connect():
@@ -285,6 +307,7 @@ def delete_category(id: int, user: dict = Depends(current_user)):
 def create_expense(id: int, data: ExpenseIn, user: dict = Depends(current_user)):
     category = find_category(id)
     check_owner(category, user)
+    notify_reports({"category_id": id, "amount": data.amount, "date": str(data.date)})
     date = str(data.date)
     month = date[:7]
 

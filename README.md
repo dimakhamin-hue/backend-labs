@@ -76,6 +76,11 @@ QUERY PLAN
 
 Настройки: `cp .env.example .env`.
 
-## Веб-страница
+## Запуск в Docker
 
-Открывается на `http://localhost:8000/`. Страницу отдаёт сам бэкенд (папка `static`), поэтому страница и API на одном origin, и CORS не нужен. Текст из базы выводится через `textContent`, поэтому `<img src=x onerror=alert(1)>` показывается как текст. Ответы API идут с `X-Content-Type-Options: nosniff`, у страницы `Content-Security-Policy` без `unsafe-inline`.
+    cp .env.example .env
+    docker compose up --build
+
+Сервисы: `backend` (API и страница, порт 8000), `reports` (второй сервис, получает события о тратах), `nginx` (единая точка входа, `http://localhost:8080`: `/` страница, `/api` бэкенд). Данные базы лежат в volume `db-data`, настройки в `.env` (образец `.env.example`). Если `reports` остановлен, создание траты отвечает 503. Лог каждого запроса: `docker compose logs backend`.
+
+CI: `.github/workflows/ci.yml` собирает проект и запускает 3 автотеста (`python -m pytest`).
